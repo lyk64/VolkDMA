@@ -189,9 +189,11 @@ std::shared_ptr<detail::DeviceBackend> open_device(bool use_memory_map) {
 
     std::string path;
     if (use_memory_map) {
-        path = (std::filesystem::current_path() / "memory_map.txt").string();
+        const auto map_path = std::filesystem::current_path() / "memory_map.txt";
+        const auto utf8 = map_path.u8string();
+        path.assign(utf8.begin(), utf8.end());
 
-        if (!std::filesystem::exists(path) && !dump_memory_map()) {
+        if (!std::filesystem::exists(map_path) && !dump_memory_map()) {
             logger.warn("Could not dump memory map.");
         }
         else {
