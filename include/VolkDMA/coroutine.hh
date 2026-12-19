@@ -101,7 +101,7 @@ using ValueTask = BasicTask<T>;
 }
 
 template <std::ranges::input_range R>
-    requires std::same_as<std::ranges::range_value_t<R>, Task> && (!std::same_as<std::remove_cvref_t<R>, std::vector<Task>>)
+    requires std::convertible_to<std::ranges::range_reference_t<R>, Task>
 [[nodiscard]] Task when_all(R&& tasks) {
     return when_all(std::ranges::to<std::vector>(std::forward<R>(tasks)));
 }
