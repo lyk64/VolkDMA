@@ -9,6 +9,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -98,6 +99,38 @@ using ValueTask = BasicTask<T>;
 
 [[nodiscard]] Task when_all(std::same_as<Task> auto... tasks) {
     (co_await tasks, ...);
+}
+
+namespace detail {
+
+template <class T>
+using TupleOf = std::conditional_t<std::is_void_v<T>, std::tuple<>, std::tuple<T>>;
+
+template <class... Ts>
+using WhenAllResult = decltype(std::tuple_cat(std::declval<TupleOf<Ts>>()...));
+
+template <class T>
+struct TupleAwaiter {
+    BasicTask<T>& task;
+
+    [[nodiscard]] bool await_ready() const noexcept { return task.await_ready(); }
+    void await_suspend(std::coroutine_handle<> awaiting) noexcept { task.await_suspend(awaiting); }
+    [[nodiscard]] TupleOf<T> await_resume() {
+        if constexpr (std::is_void_v<T>) {
+            task.await_resume();
+            return {};
+        } else {
+            return TupleOf<T>{ task.await_resume() };
+        }
+    }
+};
+
+} // namespace detail
+
+template <class... Ts>
+    requires (!(std::is_void_v<Ts> && ...))
+[[nodiscard]] ValueTask<detail::WhenAllResult<Ts...>> when_all(BasicTask<Ts>... tasks) {
+    co_return std::tuple_cat(co_await detail::TupleAwaiter<Ts>{ tasks }...);
 }
 
 template <std::ranges::input_range R>
