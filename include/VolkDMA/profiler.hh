@@ -20,12 +20,29 @@ struct WaveSite {
     uint32_t deepest{};
 };
 
+struct Site {
+    const char* function{};
+    const char* file{};
+    uint32_t line{};
+
+    bool operator==(const Site&) const noexcept = default;
+};
+
+struct CriticalPath {
+    Site pump;
+    std::vector<Site> sites;
+
+    bool operator==(const CriticalPath&) const noexcept = default;
+};
+
 struct WaveReport {
+    Site pump;
     uint32_t waves{};
     uint32_t reads{};
     long long duration_us{};
     std::vector<uint32_t> reads_per_wave;
     std::vector<WaveSite> sites;
+    std::vector<CriticalPath> critical_paths;
 };
 
 } // namespace volk::dma::profiler
@@ -39,6 +56,7 @@ struct WaveReport {
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <ranges>
 #include <source_location>
 #include <string>
 #include <string_view>
@@ -58,6 +76,10 @@ struct Timing {
 
 inline std::atomic<bool> enabled{ false };
 
+struct Cause {
+    int32_t node = -1;
+};
+
 [[nodiscard]] constexpr std::string_view short_name(std::string_view signature) noexcept {
     constexpr std::string_view convention{ "__cdecl " };
     if (const size_t at = signature.find(convention); at != std::string_view::npos)
@@ -67,6 +89,15 @@ inline std::atomic<bool> enabled{ false };
     if (end != std::string_view::npos && signature.substr(0, end).ends_with("operator "))
         end = signature.find('(', end + 1);
     return signature.substr(0, end);
+}
+
+[[nodiscard]] inline std::string describe(const CriticalPath& path) {
+    std::string text = std::format("{}:{} |", short_name(path.pump.function), path.pump.line);
+    if (path.sites.empty()) return text + " another pump this frame";
+
+    for (const auto& [i, site] : path.sites | std::views::enumerate)
+        text += std::format("{} {}:{}", i ? " ->" : "", short_name(site.function), site.line);
+    return text;
 }
 
 namespace detail {
@@ -173,8 +204,8 @@ public:
 private:
     friend class volk::dma::IoContext;
 
-    void record(const Location& loc, uint32_t reads) {
-        if (reads == 0 || !enabled.load(std::memory_order_relaxed)) return;
+    Cause record(const Location& loc, uint32_t reads) {
+        if (reads == 0 || !enabled.load(std::memory_order_relaxed)) return {};
 
         if (reads_per_wave.size() <= wave)
             reads_per_wave.resize(wave + 1);
@@ -192,15 +223,24 @@ private:
             entry.last_seen = wave;
             ++entry.waves;
         }
+
+        nodes.push_back({ .site = { loc.function_name(), loc.file_name(), loc.line() }, .wave = wave, .cause = resuming });
+        return { static_cast<int32_t>(nodes.size() - 1) };
     }
 
-    void pump_enter() { started = std::chrono::steady_clock::now(); }
+    void resume(Cause cause) noexcept { resuming = cause.node; }
+
+    void pump_enter(const Location& caller) {
+        started = std::chrono::steady_clock::now();
+        pump = { caller.function_name(), caller.file_name(), caller.line() };
+    }
 
     void wave_fired() noexcept { ++wave; }
 
     void pump_exit() {
         if (!sites.empty() && enabled.load(std::memory_order_relaxed)) {
             WaveReport report{
+                .pump = pump,
                 .waves = wave,
                 .duration_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count(),
                 .reads_per_wave = std::move(reads_per_wave),
@@ -212,6 +252,7 @@ private:
                 report.sites.push_back(entry);
             }
             std::ranges::sort(report.sites, std::greater{}, &WaveSite::waves);
+            report.critical_paths = critical_paths();
 
             reports.push_back(std::move(report));
         }
@@ -219,6 +260,25 @@ private:
         wave = 0;
         reads_per_wave.clear();
         sites.clear();
+        nodes.clear();
+        resuming = -1;
+    }
+
+    [[nodiscard]] std::vector<CriticalPath> critical_paths() const {
+        std::vector<CriticalPath> paths;
+        if (wave < 2) return paths;
+
+        for (const Node& deepest : nodes | std::views::filter([&](const Node& node) { return node.wave == wave - 1; })) {
+            CriticalPath path{ .pump = pump };
+            for (const Node* node = &deepest;; node = &nodes[static_cast<size_t>(node->cause)]) {
+                path.sites.push_back(node->site);
+                if (node->cause < 0) break;
+            }
+            std::ranges::reverse(path.sites);
+
+            if (!std::ranges::contains(paths, path)) paths.push_back(std::move(path));
+        }
+        return paths;
     }
 
     struct Key {
@@ -237,11 +297,25 @@ private:
         uint32_t last_seen = UINT32_MAX;
     };
 
+    struct Node {
+        Site site;
+        uint32_t wave{};
+        int32_t cause = -1;
+    };
+
+    Site pump;
     uint32_t wave = 0;
+    std::vector<Node> nodes;
+    int32_t resuming = -1;
     std::vector<uint32_t> reads_per_wave;
     std::unordered_map<Key, Entry, KeyHash> sites;
     std::chrono::steady_clock::time_point started;
     std::vector<WaveReport> reports;
+};
+
+struct PathCount {
+    CriticalPath path;
+    uint64_t frames{};
 };
 
 struct IntervalReport {
@@ -249,6 +323,8 @@ struct IntervalReport {
     double waves_per_frame{};
     double multi_wave_percent{};
     uint32_t worst_waves{};
+    uint64_t multi_wave_frames{};
+    std::vector<PathCount> critical_paths;
     std::vector<Timing> ops;
 
     [[nodiscard]] double ms_per_frame(const Timing& timing) const noexcept {
@@ -274,7 +350,17 @@ public:
     [[nodiscard]] std::chrono::seconds interval_length() const noexcept { return length; }
 
 private:
+    struct PathHash {
+        size_t operator()(const CriticalPath& path) const noexcept {
+            const auto mix = [](size_t hash, const Site& site) {
+                return ((hash * 1099511628211ull + std::hash<const void*>{}(site.function)) * 1099511628211ull + std::hash<const void*>{}(site.file)) * 1099511628211ull + site.line;
+            };
+            return std::ranges::fold_left(path.sites, mix(0, path.pump), mix);
+        }
+    };
+
     void publish(std::vector<WaveReport>& pumps);
+    void count_paths(const std::vector<WaveReport>& pumps);
 
     const std::chrono::seconds length;
 
@@ -288,6 +374,7 @@ private:
     uint64_t waves = 0;
     uint64_t multi_wave_frames = 0;
     uint32_t worst_waves = 0;
+    std::unordered_map<CriticalPath, uint64_t, PathHash> path_frames;
     std::chrono::steady_clock::time_point interval_end{};
 };
 
@@ -303,6 +390,8 @@ struct Location {
     [[nodiscard]] static consteval Location current() noexcept { return {}; }
 };
 
+struct Cause {};
+
 class Timed {
 public:
     explicit Timed(Location = {}, Location = {}) noexcept {}
@@ -316,8 +405,9 @@ public:
 private:
     friend class volk::dma::IoContext;
 
-    void record(const Location&, uint32_t) noexcept {}
-    void pump_enter() noexcept {}
+    Cause record(const Location&, uint32_t) noexcept { return {}; }
+    void resume(Cause) noexcept {}
+    void pump_enter(const Location&) noexcept {}
     void wave_fired() noexcept {}
     void pump_exit() noexcept {}
 };

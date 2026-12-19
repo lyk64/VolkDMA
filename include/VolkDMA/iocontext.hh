@@ -49,7 +49,7 @@ public:
     void pump(profiler::Location caller = profiler::Location::current()) {
         assert(!pumping && "pump() is not reentrant");
         pumping = true;
-        recorder.pump_enter();
+        recorder.pump_enter(caller);
 
         while (!pending.empty()) {
             batch.swap(pending);
@@ -99,20 +99,27 @@ private:
     }
 
     void submit(std::coroutine_handle<> h, const profiler::Location& loc, uint32_t reads) {
-        recorder.record(loc, reads);
-        pending.push_back(h);
+        pending.push_back({ h, recorder.record(loc, reads) });
     }
 
     void resume_batch() {
-        for (auto h : batch) {
-            if (h && !h.done()) h.resume();
+        for (const auto& [h, cause] : batch) {
+            if (!h || h.done()) continue;
+            recorder.resume(cause);
+            h.resume();
         }
+        recorder.resume({});
         batch.clear();
     }
 
+    struct Pending {
+        std::coroutine_handle<> handle;
+        [[msvc::no_unique_address]] profiler::Cause cause;
+    };
+
     Scatter scatter;
-    std::vector<std::coroutine_handle<>> pending;
-    std::vector<std::coroutine_handle<>> batch;
+    std::vector<Pending> pending;
+    std::vector<Pending> batch;
     [[msvc::no_unique_address]] profiler::WaveRecorder recorder;
     bool pumping = false;
 
