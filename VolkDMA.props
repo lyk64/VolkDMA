@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Import after Microsoft.Cpp.props:  <Import Project="external\VolkDMA\VolkDMA.props" />
+  If more than one copy of VolkDMA is imported, the first wins; set VolkDMADir first to pick one.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <PropertyGroup Condition="'$(VolkDMADir)' == ''">
+    <VolkDMADir>$(MSBuildThisFileDirectory)</VolkDMADir>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(VolkDMADir)' == '$(MSBuildThisFileDirectory)'">
+    <ExternalIncludePath>$(VolkDMADir)include;$(ExternalIncludePath)</ExternalIncludePath>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(VolkDMADir)' == '$(MSBuildThisFileDirectory)'">
+    <ProjectReference Include="$(VolkDMADir)VolkDMA.vcxproj">
+      <Project>{51264128-c3ad-45f6-9b26-c6096d1fc6a4}</Project>
+    </ProjectReference>
+    <VolkDMARuntime Include="$(VolkDMADir)dlls\*.dll" />
+  </ItemGroup>
+
+  <Target Name="VolkDMACheckRequirements" BeforeTargets="ResolveProjectReferences;PrepareForBuild">
+    <Error Code="VOLKDMA001"
+           Condition="'$(Platform)' != 'x64'"
+           Text="VolkDMA only supports x64, but this project is building for '$(Platform)'." />
+  </Target>
+
+  <Target Name="VolkDMACheckCompileSettings" BeforeTargets="ClCompile" Condition="'@(ClCompile)' != ''">
+    <ItemGroup>
+      <_VolkDMACheckedSource Include="@(ClCompile)" Condition="'%(ClCompile.ExcludedFromBuild)' != 'true' and '%(ClCompile.CompileAs)' != 'CompileAsC'" />
+    </ItemGroup>
+    <Error Code="VOLKDMA002"
+           Condition="'%(_VolkDMACheckedSource.LanguageStandard)' == '' or '%(_VolkDMACheckedSource.LanguageStandard)' == 'Default' or '%(_VolkDMACheckedSource.LanguageStandard)' == 'stdcpp14' or '%(_VolkDMACheckedSource.LanguageStandard)' == 'stdcpp17' or '%(_VolkDMACheckedSource.LanguageStandard)' == 'stdcpp20'"
+           Text="VolkDMA requires C++23 or later, but this project compiles as '%(_VolkDMACheckedSource.LanguageStandard)'. Set C/C++ > Language > C++ Language Standard to ISO C++23 (/std:c++23)." />
+    <Error Code="VOLKDMA003"
+           Condition="'%(_VolkDMACheckedSource.RuntimeLibrary)' == 'MultiThreadedDLL' or '%(_VolkDMACheckedSource.RuntimeLibrary)' == 'MultiThreadedDebugDLL'"
+           Text="VolkDMA is built with the static runtime (/MT, /MTd), but this project uses '%(_VolkDMACheckedSource.RuntimeLibrary)'. Set C/C++ > Code Generation > Runtime Library to Multi-threaded (/MT) or Multi-threaded Debug (/MTd)." />
+  </Target>
+
+  <!-- Runs inside CoreBuild, not after Build, so Clean removes the DLLs. -->
+  <Target Name="VolkDMACopyRuntime" AfterTargets="CopyFilesToOutputDirectory" Condition="'@(VolkDMARuntime)' != ''">
+    <Copy SourceFiles="@(VolkDMARuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true">
+      <Output TaskParameter="DestinationFiles" ItemName="FileWrites" />
+    </Copy>
+  </Target>
+
+</Project>
