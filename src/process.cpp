@@ -4,17 +4,18 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
-#include <memory>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
-#include <windows.h>
 
 #include "include/VolkDMA/device.hh"
 #include "include/VolkDMA/scatter.hh"
 #include "detail/backend.hh"
+#include "detail/pe.hh"
 
 namespace volk::dma {
 
@@ -72,51 +73,61 @@ bool Process::dump_module(const std::string& module_name, const std::string& pat
         return false;
     }
 
-    IMAGE_DOS_HEADER dos{};
-    if (!read(base_address, &dos, sizeof(IMAGE_DOS_HEADER))) {
-        logger.error("Failed to read IMAGE_DOS_HEADER for module: {}.", module_name);
+    detail::pe::DosHeader dos{};
+    if (!read(base_address, &dos, sizeof(dos))) {
+        logger.error("Failed to read the DOS header for module: {}.", module_name);
         return false;
     }
 
-    if (dos.e_magic != IMAGE_DOS_SIGNATURE) {
-        logger.error("Invalid DOS signature for module: {}.", module_name);
+    if (dos.magic != detail::pe::dos_signature || dos.nt_headers_offset < 0) {
+        logger.error("Invalid DOS header for module: {}.", module_name);
         return false;
     }
 
-    IMAGE_NT_HEADERS64 nt{};
-    if (!this->read(base_address + dos.e_lfanew, &nt, sizeof(nt))) {
-        logger.error("Failed to read IMAGE_NT_HEADERS64 for module: {}.", module_name);
+    detail::pe::NtHeaders64Prefix nt{};
+    if (!this->read(base_address + dos.nt_headers_offset, &nt, sizeof(nt))) {
+        logger.error("Failed to read the NT headers for module: {}.", module_name);
         return false;
     }
 
-    if (nt.Signature != IMAGE_NT_SIGNATURE || nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+    if (nt.signature != detail::pe::nt_signature || nt.optional_header.magic != detail::pe::optional_header64_magic) {
         logger.error("Invalid NT headers for module: {}.", module_name);
         return false;
     }
 
-    const size_t image_size = nt.OptionalHeader.SizeOfImage;
-    auto image_buffer = std::make_unique<uint8_t[]>(image_size);
-
-    if (!this->read(base_address, image_buffer.get(), image_size)) {
-        logger.warn("Partial read for module dump: {}.", module_name);
-    }
-    auto section_header = reinterpret_cast<PIMAGE_SECTION_HEADER>(image_buffer.get() + dos.e_lfanew + FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader) + nt.FileHeader.SizeOfOptionalHeader);
-
-    for (size_t i = 0; i < nt.FileHeader.NumberOfSections; i++, section_header++) {
-        section_header->PointerToRawData = section_header->VirtualAddress;
-        section_header->SizeOfRawData = section_header->Misc.VirtualSize;
-    }
-
-    HANDLE file_handle = CreateFileW(std::filesystem::path(path).wstring().c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_COMPRESSED, NULL);
-    if (file_handle == INVALID_HANDLE_VALUE) {
+    const size_t image_size = nt.optional_header.size_of_image;
+    const size_t section_count = nt.file_header.number_of_sections;
+    const size_t sections_offset = static_cast<size_t>(dos.nt_headers_offset) + offsetof(detail::pe::NtHeaders64Prefix, optional_header) + nt.file_header.size_of_optional_header;
+    if (sections_offset > image_size || section_count > (image_size - sections_offset) / sizeof(detail::pe::SectionHeader)) {
+        logger.error("Section headers do not fit in the image for module: {}.", module_name);
         return false;
     }
 
-    DWORD written = 0;
-    BOOL success = WriteFile(file_handle, image_buffer.get(), static_cast<DWORD>(image_size), &written, nullptr);
-    CloseHandle(file_handle);
+    std::vector<uint8_t> image(image_size);
+    if (!this->read(base_address, image.data(), image.size())) {
+        logger.warn("Partial read for module dump: {}.", module_name);
+    }
 
-    if (!success || written != image_size) {
+    for (size_t i = 0; i < section_count; ++i) {
+        uint8_t* const entry = image.data() + sections_offset + i * sizeof(detail::pe::SectionHeader);
+
+        detail::pe::SectionHeader section{};
+        std::memcpy(&section, entry, sizeof(section));
+        section.pointer_to_raw_data = section.virtual_address;
+        section.size_of_raw_data = section.virtual_size;
+        std::memcpy(entry, &section, sizeof(section));
+    }
+
+    std::ofstream file(std::filesystem::path(path), std::ios::binary);
+    if (!file) {
+        logger.error("Failed to open {} to dump module: {}.", path, module_name);
+        return false;
+    }
+
+    file.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
+    file.close();
+
+    if (!file) {
         logger.error("Failed to write dump for module: {}.", module_name);
         return false;
     }

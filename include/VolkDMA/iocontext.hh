@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "attributes.hh"
 #include "concepts.hh"
 #include "process.hh"
 #include "profiler.hh"
@@ -114,13 +115,13 @@ private:
 
     struct Pending {
         std::coroutine_handle<> handle;
-        [[msvc::no_unique_address]] profiler::Cause cause;
+        VOLKDMA_NO_UNIQUE_ADDRESS profiler::Cause cause;
     };
 
     Scatter scatter;
     std::vector<Pending> pending;
     std::vector<Pending> batch;
-    [[msvc::no_unique_address]] profiler::WaveRecorder recorder;
+    VOLKDMA_NO_UNIQUE_ADDRESS profiler::WaveRecorder recorder;
     bool pumping = false;
 
     static constinit inline thread_local IoContext* bound = nullptr;

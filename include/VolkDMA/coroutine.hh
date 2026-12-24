@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "attributes.hh"
 #include "concepts.hh"
 #include "iocontext.hh"
 #include "profiler.hh"
@@ -204,7 +205,7 @@ template <class T>
 struct ReadAwaiter {
     uint64_t address;
     T value{};
-    [[msvc::no_unique_address]] profiler::Location loc{};
+    VOLKDMA_NO_UNIQUE_ADDRESS profiler::Location loc{};
 
     [[nodiscard]] bool await_ready() const noexcept { return false; }
 
@@ -223,7 +224,7 @@ struct ReadArrayAwaiter {
     uint64_t address;
     size_t count;
     std::vector<T> value;
-    [[msvc::no_unique_address]] profiler::Location loc{};
+    VOLKDMA_NO_UNIQUE_ADDRESS profiler::Location loc{};
 
     [[nodiscard]] bool await_ready() const noexcept { return false; }
 
@@ -281,7 +282,7 @@ public:
     void await_resume() const noexcept {}
 
 private:
-    [[msvc::no_unique_address]] profiler::Location loc;
+    VOLKDMA_NO_UNIQUE_ADDRESS profiler::Location loc;
     size_t pending = 0;
 };
 

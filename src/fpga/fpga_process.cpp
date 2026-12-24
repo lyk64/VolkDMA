@@ -14,10 +14,10 @@
 #include <string_view>
 #include <thread>
 #include <utility>
-#include <windows.h>
 
 #include "external/vmm/vmmdll.h"
 
+#include "src/detail/pe.hh"
 #include "src/fpga/resource.hh"
 
 namespace volk::dma::fpga {
@@ -36,6 +36,11 @@ enum class VadAccess : uint32_t {
     execute_read_write,
     execute_write_copy,
 };
+
+bool equals_ignore_case(std::string_view a, std::string_view b) {
+    constexpr auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    return std::ranges::equal(a, b, {}, lower, lower);
+}
 
 std::optional<int> read_procinfo_progress(VMM_HANDLE handle) {
     std::array<char, 3> raw{};
@@ -250,7 +255,7 @@ public:
 
             const std::span<const VMMDLL_MAP_MODULEENTRY> modules{ module_map->pMap, module_map->cMap };
             const auto target = std::ranges::find_if(modules, [&module_name](const VMMDLL_MAP_MODULEENTRY& entry) {
-                return entry.tp == VMMDLL_MODULE_TP_NORMAL && (module_name.empty() || (entry.uszText && _stricmp(entry.uszText, module_name.c_str()) == 0));
+                return entry.tp == VMMDLL_MODULE_TP_NORMAL && (module_name.empty() || (entry.uszText && equals_ignore_case(entry.uszText, module_name)));
             });
             if (target == modules.end()) {
                 const VMMDLL_MAP_MODULEENTRY& first = modules.front();
@@ -259,9 +264,9 @@ public:
             }
 
             const std::string_view target_name = target->uszText ? target->uszText : "?";
-            IMAGE_DOS_HEADER dos{};
+            detail::pe::DosHeader dos{};
             read(target->vaBase, &dos, sizeof(dos));
-            if (dos.e_magic != IMAGE_DOS_SIGNATURE) {
+            if (dos.magic != detail::pe::dos_signature) {
                 logger.debug("{}: PID {} resolves {} module(s) but {} at 0x{:x} did not read back as 'MZ'.", stage, process_id, modules.size(), target_name, target->vaBase);
                 return false;
             }

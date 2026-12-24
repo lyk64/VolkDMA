@@ -39,6 +39,9 @@
     <ClInclude Include="include\VolkDMA\address.hh">
       <Filter>include\VolkDMA</Filter>
     </ClInclude>
+    <ClInclude Include="include\VolkDMA\attributes.hh">
+      <Filter>include\VolkDMA</Filter>
+    </ClInclude>
     <ClInclude Include="include\VolkDMA\concepts.hh">
       <Filter>include\VolkDMA</Filter>
     </ClInclude>
@@ -65,6 +68,9 @@
     </ClInclude>
     <ClInclude Include="include\VolkDMA\session.hh">
       <Filter>include\VolkDMA</Filter>
+    </ClInclude>
+    <ClInclude Include="src\detail\pe.hh">
+      <Filter>src\detail</Filter>
     </ClInclude>
     <ClInclude Include="src\detail\backend.hh">
       <Filter>src\detail</Filter>
