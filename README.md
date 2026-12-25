@@ -25,8 +25,18 @@ A direct memory access library for memory analysis & manipulation, reverse engin
 
 To simplify both compilation and usage, this repository includes all required binaries, unmodified from the official MemProcFS and LeechCore releases.
 
-When using this library, place `FTD3XX.dll`, `leechcore.dll`, and `vmm.dll` in the same directory as your executable.
-All required DLLs are available in the [`dlls`](dlls) folder.
+On Windows, place `FTD3XX.dll`, `leechcore.dll`, and `vmm.dll` from [`dlls`](dlls) in the same directory as your executable.
+
+On Linux, do the same with the `.so` files from [`external/linux`](external/linux). `libusb` 1.0 must be installed. Opening the FPGA needs `sudo`, or a udev rule that gives your user access to it.
+
+## Usage
+
+VolkDMA requires C++23 and only supports x64. Visual Studio projects can import `VolkDMA.props`. For CMake (tested with MSVC and GCC 15):
+
+```cmake
+add_subdirectory(external/VolkDMA)
+target_link_libraries(my_app PRIVATE VolkDMA::VolkDMA)
+```
 
 ## Contributors
 - **Creator:** [lyk64](https://github.com/lyk64)

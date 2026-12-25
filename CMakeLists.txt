@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 project(VolkDMA LANGUAGES CXX)
 
-if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "VolkDMA only supports 64-bit builds.")
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    message(FATAL_ERROR "VolkDMA only supports x64.")
 endif()
 
 option(VOLKDMA_LOCAL_BACKEND "Build the local backend (Windows only)" OFF)
@@ -60,12 +60,12 @@ else()
     # vmmdll.h and leechcore.h need this.
     target_compile_definitions(VolkDMA PRIVATE LINUX)
 
-    set(VOLKDMA_MEMPROCFS_DIR "" CACHE PATH "Folder with vmm.so and leechcore.so from the MemProcFS release")
-    find_library(VOLKDMA_VMM_LIBRARY NAMES vmm.so HINTS "${VOLKDMA_MEMPROCFS_DIR}")
-    find_library(VOLKDMA_LEECHCORE_LIBRARY NAMES leechcore.so HINTS "${VOLKDMA_MEMPROCFS_DIR}")
-    if(VOLKDMA_VMM_LIBRARY AND VOLKDMA_LEECHCORE_LIBRARY)
-        target_link_libraries(VolkDMA PUBLIC "${VOLKDMA_VMM_LIBRARY}" "${VOLKDMA_LEECHCORE_LIBRARY}")
-    else()
-        message(WARNING "vmm.so and leechcore.so were not found, so programs using VolkDMA will not link. Set VOLKDMA_MEMPROCFS_DIR to the folder that contains them.")
+    target_link_directories(VolkDMA PUBLIC external/linux)
+    target_link_libraries(VolkDMA PUBLIC -l:vmm.so -l:leechcore.so)
+    target_link_options(VolkDMA PUBLIC "LINKER:-rpath,$ORIGIN")
+
+    find_library(VOLKDMA_LIBUSB_LIBRARY NAMES libusb-1.0.so.0)
+    if(NOT VOLKDMA_LIBUSB_LIBRARY)
+        message(WARNING "libusb was not found. leechcore.so needs it, so programs using VolkDMA will not link.")
     endif()
 endif()
