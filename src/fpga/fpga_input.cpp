@@ -93,7 +93,7 @@ public:
     }
 
 private:
-    uint64_t windows_version_build{};
+    ULONG64 windows_version_build{};
 
     KernelSymbol gptCursorAsync;
     KernelSymbol gafAsyncKeyState;

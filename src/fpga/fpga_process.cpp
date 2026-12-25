@@ -206,7 +206,7 @@ public:
 
     std::optional<std::vector<MemoryRegion>> regions() const override {
         detail::Resource<VMMDLL_MAP_VAD> vad_map;
-        if (!VMMDLL_Map_GetVadU(vmm.get(), process_id, FALSE, vad_map.out()) || vad_map->dwVersion != VMMDLL_MAP_VAD_VERSION) {
+        if (!VMMDLL_Map_GetVadU(vmm.get(), process_id, false, vad_map.out()) || vad_map->dwVersion != VMMDLL_MAP_VAD_VERSION) {
             return std::nullopt;
         }
 
